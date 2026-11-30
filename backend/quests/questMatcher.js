@@ -38,6 +38,19 @@ for (const q of QUEST_CATALOG) {
   }
 }
 const AMBIGUOUS_FAUSTINA = new Set(['faustina', 'diva faustina', 'faustina?']);
+
+// A deified portrait is the roster ruler in disguise: "Head of Divus
+// Vespasian, laureate, right" (RIC II Titus 357, struck by Titus) names
+// Vespasian on the coin — Divus/Diva is honorific, not a different person
+// (Mark, 2026-11-29: the coin wasn't counting as Vespasian). Fold to the
+// bare name when THAT is on the roster; the Faustina ambiguity check has
+// already handled "Diva Faustina" before this runs, and unknown names pass
+// through untouched.
+const foldDeified = (name) => {
+  const m = /^(Divus|Divvs|Diva)\s+(.+)$/i.exec(String(name || '').trim());
+  if (!m) return name;
+  return ROSTER_NAMES.has(normalizeName(m[2])) ? m[2] : name;
+};
 // Names the two Faustina slots accept — a claim into THIS set is an
 // explicit confirmation (the popup writes it); a claim into the rest of the
 // roster (e.g. the issuing husband) does not resolve the bust ambiguity.
@@ -115,7 +128,7 @@ function matchQuests(coins) {
     // carve-out: an explicit user confirmation (the popup's Confirm-as)
     // writes a roster-named claim onto the coin, and that decision outranks
     // the ambiguous portrait it disambiguates.
-    const claim = attributionName(coin) || coin.issuer;
+    const claim = foldDeified(attributionName(coin) || coin.issuer);
     const claimKey = normalizeName(claim);
     const bust = bustNameOf(coin);
     const bustKey = normalizeName(bust);
@@ -129,8 +142,8 @@ function matchQuests(coins) {
         // for review on both Faustina slots; this identity matches nothing.
         issuerEff = 'Faustina ambiguous';
       }
-    } else if (bustKey && ROSTER_NAMES.has(bustKey)) {
-      issuerEff = bust;
+    } else if (bustKey && ROSTER_NAMES.has(normalizeName(foldDeified(bust)))) {
+      issuerEff = foldDeified(bust);
     } else {
       issuerEff = claim;
     }
@@ -173,7 +186,9 @@ function matchQuests(coins) {
     ) ocreEff = '';
     // Engine's typed fields, derived from the composed label:
     const revLine = /^Rev:\s*([^\n]+)/m.exec(details)?.[1] ?? '';
-    const revType = revLine.split(/[,.;:—-]/)[0]?.trim() ?? '';
+    // Hyphen stays out of the split set — compound nouns like "She-wolf"
+    // are one type, not two.
+    const revType = revLine.split(/[,.;:—]/)[0]?.trim() ?? '';
     const mintLine = /^Mint:\s*([^\n]+)/mi.exec(details)?.[1]?.trim() ?? '';
     const moneyerLine = /^Issuer:\s*([^\n]+)/m.exec(details)?.[1]?.trim() ?? '';
     return {

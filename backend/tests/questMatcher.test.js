@@ -440,3 +440,38 @@ test('direction words after the bust name are stripped before matching', () => {
   assert.equal(lucilla.status, 'collected');
   assert.match(lucilla.matchReason, /Bust of Lucilla/);
 });
+
+test('a Divus Vespasian bust counts as Vespasian, never Titus (RIC II Titus 357)', () => {
+  const coin = baseCoin('c1', {
+    ocreId: 'ric.2_1(2).tit.357',
+    details: 'Ruler: Titus\nObv: Head of Divus Vespasian, laureate, right.\nRev: Capricorns, left and right, back to back, supporting round shield inscribed S C; globe, below.\nMint: Rome',
+  });
+  const quests = matchQuests([coin]);
+  // The portrait doctrine: the deified effigy is Vespasian — Divus/Diva is
+  // honorific, so the fold fills his slot even inside Titus's RIC series.
+  assert.equal(statusOf(quests, 'flavians', 'Vespasian'), 'collected');
+  assert.equal(statusOf(quests, 'flavians', 'Titus'), 'needed');
+  // The two capricorns name the sign even in the plural.
+  assert.equal(statusOf(quests, 'signs-symbols', 'Capricorn'), 'collected');
+});
+
+test('plural reverse types match: eagles, bulls, she-wolves', () => {
+  const quests = matchQuests([
+    baseCoin('c1', { details: 'Ruler: Vespasian\nObv: Head, laureate, right.\nRev: Eagles, standing, on fulcrums.' }),
+    baseCoin('c2', { details: 'Ruler: Hadrian\nObv: Head, laureate, right.\nRev: Bulls, walking, right.' }),
+    baseCoin('c3', { details: 'Ruler: Constantine I\nObv: Head, laureate, right.\nRev: She-wolves, suckling Romulus and Remus.' }),
+  ]);
+  assert.equal(statusOf(quests, 'signs-symbols', 'Eagle'), 'collected');
+  assert.equal(statusOf(quests, 'signs-symbols', 'Bull'), 'collected');
+  assert.equal(statusOf(quests, 'signs-symbols', 'She-wolf'), 'collected');
+});
+
+test('Diva Faustina Senior folds to the Faustina Elder roster name', () => {
+  const quests = matchQuests([
+    baseCoin('c1', {
+      details: 'Ruler: Antoninus Pius\nObv: Bust of Diva Faustina Senior, draped, right\nRev: Ceres standing left.',
+    }),
+  ]);
+  assert.equal(statusOf(quests, 'imperial-women', 'Faustina the Elder'), 'collected');
+  assert.equal(statusOf(quests, 'five-good', 'Antoninus Pius'), 'needed');
+});

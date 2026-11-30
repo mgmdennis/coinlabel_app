@@ -84,36 +84,99 @@ const FrontLabelContainer = ({ isEditable, year, setYear, issuer, setIssuer, den
 
     // Presentation-only adaptation of the details text, LINE-based: a hidden
     // probe with identical typography measures the FULL text, then the
-    // abbreviated text. Ladder: full words if under 8 lines -> abbreviated
-    // words if that drops below 9 lines -> abbreviated + compact (5cqw) font
-    // otherwise. The stored value always keeps the full wording — only this
-    // render adapts.
+    // abbreviated text. Ladder: full words while they fit the details box ->
+    // abbreviated words if that still fits -> abbreviated + compact (5cqw)
+    // font otherwise. The stored value always keeps the full wording — only
+    // this render adapts.
     const [detailsMode, setDetailsMode] = useState('full');
     const probeRef = useRef(null);
+    // The probe measures text with whatever font is active at the time —
+    // at mount that's often a fallback (the Fira families arrive from
+    // Google Fonts asynchronously), which wraps wider and over-triggers
+    // the abbreviation. Re-run the ladder every time a font batch finishes
+    // loading so the decision is made with the real typography.
+    const [fontsTick, setFontsTick] = useState(0);
+    useEffect(() => {
+        let alive = true;
+        document.fonts.ready.then(() => { if (alive) setFontsTick(t => t + 1); });
+        const onLoadingDone = () => { if (alive) setFontsTick(t => t + 1); };
+        document.fonts.addEventListener('loadingdone', onLoadingDone);
+        return () => {
+            alive = false;
+            document.fonts.removeEventListener('loadingdone', onLoadingDone);
+        };
+    }, []);
     // Ancients are always laid out at 90% — independent of the persisted
     // detailsWidth, so static labels honor it without needing a re-edit.
     const effectiveDetailsWidth = ocreId ? 90 : detailsWidth;
+    const isAncient = !!ocreId;
+    const marksCount = marks ? marks.length : 0;
 
     useLayoutEffect(() => {
         const probe = probeRef.current;
         if (!probe) return;
-        probe.classList.remove('compact');
+        probe.classList.remove('compact', 'small');
         const measure = (text) => {
             probe.textContent = text;
             const lh = parseFloat(window.getComputedStyle(probe).lineHeight) || 1;
             return Math.max(1, Math.round(probe.scrollHeight / lh));
         };
+        // Thresholds: how many lines the details box actually holds, plus the
+        // same +1/+2 margin the original 7-row box's hardcoded constants
+        // (8/9) carried. Ancients measure their real capacity — the box
+        // extends down to the mintage's lower edge, so the ladder relaxes to
+        // match and tightens back automatically when a marks row steals a
+        // line. Non-ancients keep the constants (7-row box, unchanged).
+        //
+        // Ancient ladder rungs: full @6cqw while the text leaves at least a
+        // line of air -> full words @5.5cqw once the text fills the box
+        // (shrinks the type a notch instead of shortening) -> abbreviated
+        // words @5.5cqw -> abbreviated + compact (5cqw) as the last resort.
+        let abbrevAt = DETAILS_ABBREV_LINES;
+        let compactAt = DETAILS_COMPACT_LINES;
+        let boxHeight = 0;
+        if (isAncient) {
+            const label = labelRef.current;
+            const field = label && label.querySelector('.details-stack-container .details');
+            if (label && field) {
+                const stack = field.offsetParent;
+                const fieldTop = field.offsetTop + (stack && stack !== label ? stack.offsetTop : 0);
+                boxHeight = label.offsetHeight - 0.14 * label.offsetWidth - fieldTop;
+                const lh = parseFloat(window.getComputedStyle(probe).lineHeight) || 1;
+                const capacity = Math.max(1, Math.floor(boxHeight / lh));
+                abbrevAt = capacity + 1;
+                compactAt = capacity + 2;
+            }
+        }
         let next = 'full';
-        if (measure(details) >= DETAILS_ABBREV_LINES) {
+        if (isAncient && boxHeight > 0) {
+            const fullLines = measure(details);
+            if (fullLines >= abbrevAt - 1) {
+                // Text fills the box at full size — drop a font rung before
+                // reaching for abbreviations.
+                probe.classList.add('small');
+                const lhSmall = parseFloat(window.getComputedStyle(probe).lineHeight) || 1;
+                const capacitySmall = Math.max(1, Math.floor(boxHeight / lhSmall));
+                if (measure(details) <= capacitySmall) next = 'small';
+                else if (measure(abbreviate(details)) <= capacitySmall) next = 'small-abbrev';
+                else {
+                    probe.classList.remove('small');
+                    probe.classList.add('compact');
+                    next = 'compact';
+                }
+                probe.classList.remove('small');
+            }
+        } else if (measure(details) >= abbrevAt) {
             next = 'abbrev';
-            if (measure(abbreviate(details)) >= DETAILS_COMPACT_LINES) next = 'compact';
+            if (measure(abbreviate(details)) >= compactAt) next = 'compact';
         }
         probe.textContent = details;
         setDetailsMode(next);
-    }, [details, effectiveDetailsWidth, ocreId, isEditable]);
+    }, [details, effectiveDetailsWidth, isAncient, isEditable, marksCount, fontsTick]);
 
-    const displayDetails = detailsMode === 'full' ? details : abbreviate(details);
+    const displayDetails = (detailsMode === 'full' || detailsMode === 'small') ? details : abbreviate(details);
     const detailsCompact = detailsMode === 'compact';
+    const detailsSmall = detailsMode === 'small' || detailsMode === 'small-abbrev';
 
     // Avoid a scrollbar on the details field: re-derive the width from
     // scratch on every change — try 45%, and if the real textarea would
@@ -147,12 +210,32 @@ const FrontLabelContainer = ({ isEditable, year, setYear, issuer, setIssuer, den
         if (width !== detailsWidth) setDetailsWidth(width);
     }, [details, detailsWidth, isEditable, setDetailsWidth]);
 
+    // Ancients have no mintage (it's unknowable for these coins), so the
+    // details box extends down to the mintage field's lower edge — the band
+    // the mintage line would otherwise occupy. Measured from untransformed
+    // layout sizes (offset*), so the preview's CSS scale wrapper can't skew
+    // the math; 14cqw matches the .mintage rule in App.modules.css.
+    useLayoutEffect(() => {
+        const label = labelRef.current;
+        if (!label) return;
+        const field = label.querySelector('.details-stack-container .details');
+        if (!field) return;
+        if (!isAncient) {
+            field.style.height = '';
+            return;
+        }
+        const stack = field.offsetParent;
+        const fieldTop = field.offsetTop + (stack && stack !== label ? stack.offsetTop : 0);
+        const height = label.offsetHeight - 0.14 * label.offsetWidth - fieldTop;
+        field.style.height = `${Math.max(0, height)}px`;
+    }, [details, isAncient, isEditable, detailsMode, effectiveDetailsWidth, marksCount]);
+
     return (
         <div ref={labelRef} className={isEditable ? "parent-label-for-edit" : "parent-label-for-print"}>
             <span
                 ref={probeRef}
                 aria-hidden="true"
-                className={`label details static-label${detailsMode === 'compact' ? ' compact' : ''}`}
+                className={`label details static-label${detailsMode === 'compact' ? ' compact' : ''}${detailsSmall ? ' small' : ''}`}
                 style={{ position: 'absolute', visibility: 'hidden', left: -9999, width: `${effectiveDetailsWidth}%` }}
             >
                 {details}
@@ -201,13 +284,15 @@ const FrontLabelContainer = ({ isEditable, year, setYear, issuer, setIssuer, den
                 onChange={(e) => setGradeDetails(e.target.value)}
             />
 
-            <LabelField
-                isEditable={isEditable}
-                placeholder="Mintage"
-                value={mintage}
-                className="label mintage"
-                onChange={(e) => setMintage(e.target.value)}
-            />
+            {!isAncient && (
+                <LabelField
+                    isEditable={isEditable}
+                    placeholder="Mintage"
+                    value={mintage}
+                    className="label mintage"
+                    onChange={(e) => setMintage(e.target.value)}
+                />
+            )}
 
             <LabelField
                 isEditable={isEditable}
@@ -234,7 +319,7 @@ const FrontLabelContainer = ({ isEditable, year, setYear, issuer, setIssuer, den
                     isEditable={isEditable}
                     placeholder="Details"
                     value={isEditable && detailsFocused ? details : displayDetails}
-                    className={`label details${detailsCompact ? ' compact' : ''}`}
+                    className={`label details${detailsCompact ? ' compact' : ''}${detailsSmall ? ' small' : ''}`}
                     as="textarea"
                     rows={7}
                     onChange={(e) => setDetails(e.target.value)}

@@ -176,11 +176,25 @@ const denominationKey = (value) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+// Irregular stems for phrase-matched values — only the ones that can
+// realistically appear in a reverse/mint/moneyer description.
+const IRREGULAR_STEMS = { wolf: 'wolv', vexillum: 'vexilla' };
+
 const phraseMatches = (text, value) => {
   const haystack = normalizeName(text);
   const needle = normalizeName(value);
   if (!haystack || !needle) return false;
-  return new RegExp(`(^| )${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`).test(haystack);
+  // Plurals ride along on the last word: "Capricorns, left and right, back
+  // to back…" names the Capricorn sign (Mark 2026-11-29, RIC II Titus 357 —
+  // the reverse shows two). Regular es/s forms are automatic; anything
+  // stranger is listed in IRREGULAR_STEMS.
+  const words = needle.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const last = words.length - 1;
+  const stem = IRREGULAR_STEMS[words[last]];
+  words[last] = stem
+    ? `(?:${words[last]}(?:es|s)?|${stem}(?:es|s)?)`
+    : `${words[last]}(?:es|s)?`;
+  return new RegExp(`(^| )${words.join(' ')}( |$)`).test(haystack);
 };
 
 const typedMatch = (requirement, coin) => {

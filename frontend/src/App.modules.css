@@ -269,6 +269,13 @@ body {
   font-size: 5cqw;
 }
 
+/* Middle rung for ancients: the text fills the extended details box at full
+   size, so the font steps down a notch (words stay full) to buy back some
+   air. See the abbreviation ladder in label.jsx. */
+.details.small {
+  font-size: 5.5cqw;
+}
+
 .composition {
   position: absolute;
   text-align: right;
