@@ -8,6 +8,7 @@ import Print from "./pages/print";
 import Create from "./pages/create";
 import CollectionItem from "./pages/CollectionItem";
 import Settings from "./pages/Settings";
+import Provenance from "./pages/Provenance";
 import Quests from "./pages/Quests";
 import QuestDetail from "./pages/QuestDetail";
 import NoPage from "./pages/NoPage";
@@ -51,6 +52,7 @@ function App() {
           <Route path="/quests" element={<Quests user={user} />} />
           <Route path="/quests/:questId" element={<QuestDetail user={user} />} />
           <Route path="/settings" element={<Settings user={user} />} />
+          <Route path="/provenance" element={<Provenance user={user} />} />
           <Route path="*" element={<NoPage />} />
         </Route>
         <Route path="/print" element={<Print user={user} />} />

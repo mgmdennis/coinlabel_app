@@ -45,3 +45,5 @@ coverage/
 *.bak
 *.tmp
 *.temp
+# DB write-snapshots (never commit)
+.dbbackups/

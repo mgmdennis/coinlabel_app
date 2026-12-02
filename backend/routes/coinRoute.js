@@ -4,9 +4,11 @@ const router = express.Router();
 
 
 const requireAuth = require('../middleware/requireAuth');
-const { getCoins, getCoin, getNumistaDetails, createCoin, updateCoin, deleteCoin, bulkSetCached, getCollectionItems, getCoinImage, detachLabel } = require("../controllers/coinController");
+const { getCoins, getCoin, getNumistaDetails, createCoin, updateCoin, deleteCoin, bulkSetCached, getCollectionItems, getCoinImage, detachLabel, getMissingProvenance } = require("../controllers/coinController");
 
 router.get("/coins", requireAuth, getCoins);
+
+router.get("/coins/no-provenance", requireAuth, getMissingProvenance);
 
 router.get("/coins/collection", requireAuth, getCollectionItems);
 

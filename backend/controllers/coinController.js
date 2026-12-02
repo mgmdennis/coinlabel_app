@@ -151,6 +151,25 @@ const getCollectionItems = async (req, res) => {
 
 exports.getCollectionItems = getCollectionItems;
 
+// Lean list of the user's coins that still have no provenance text — feeds
+// the /provenance checklist page. "Ruler" is pulled out of the OCRE details
+// preamble so the frontend doesn't have to parse it.
+const getMissingProvenance = async (req, res) => {
+  const coins = await Coin.find({
+    userId: req.session.userId,
+    $or: [{ provenance: null }, { provenance: '' }],
+  })
+    .select('numistaNumber ocreId year issuer denomination reference details dateAdded')
+    .sort({ dateAdded: 1 })
+    .lean();
+  res.json(coins.map((c) => ({
+    ...c,
+    ruler: ((c.details || '').match(/^Ruler:\s*(.+)$/m) || [])[1] || c.issuer,
+  })));
+};
+
+exports.getMissingProvenance = getMissingProvenance;
+
 // Serve a single collection photo as binary with long-lived caching.
 // `updatedAt` is used as a cache-bust query param by the frontend, so
 // re-uploading a photo gets a fresh URL while unchanged photos stay cached.

@@ -110,6 +110,18 @@ const Layout = ({ user, setUser }) => {
       >
         Settings
       </Anchor>
+      <Anchor
+        component={Link}
+        to="/provenance"
+        onClick={close}
+        c="gray.4"
+        fw={700}
+        tt="uppercase"
+        size="sm"
+        underline="never"
+      >
+        Provenance
+      </Anchor>
     </>
   );
 
