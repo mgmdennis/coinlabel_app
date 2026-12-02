@@ -140,8 +140,16 @@ const normName = (s) => String(s || '').toUpperCase().replace(/[^A-Z]/g, '');
 // enough: uriToLabel expands compound nomisma ids ("heraclea_thracica" ->
 // "Heraclea Thracica") while the prefLabel keeps the bare mint ("RIC VII
 // Heraclea 97"), so either side containing the other catches the pairing.
+// Greek transliterations fold too — nomisma labels the mint "Alexandreia
+// Egypt" while the prefLabel reads "RIC VIII Alexandria 53", and the stray
+// 'e' defeated the containment check, stripping the mint from the citation
+// and leaking it into the Ruler line. "eia" -> "ia" pairs Alexandreia/
+// Antiocheia-style spellings with their Latin equivalents.
 // Length floor keeps short tokens ("Aq") from matching by accident.
-const normMintToken = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+const normMintToken = (s) => String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    .replace(/eia/g, 'ia');
 function nameMatchesMint(name, mintNorm) {
     const n = normMintToken(name);
     if (!n || !mintNorm) return false;
@@ -274,6 +282,125 @@ function composeRoyalObverse(authorityLabel, issuerLabel, obvDesc) {
     ].filter(Boolean).join('\n');
 }
 
+// Nomisma's SPARQL triplestore mirrors every Numishare TypeSeries dataset
+// (OCRE, CRRO, SCO, PELLA, PCO, AGCO) — a single-record query is fast and the
+// host has proven far steadier than numismatics.org, so it serves as the
+// PRIMARY lookup source. The result is synthesized into the same JSON-LD
+// @graph shape the numismatics.org parser consumes, so one code path parses
+// both sources.
+const SPARQL_ENDPOINT = 'https://nomisma.org/query';
+
+// Collect the distinct values of a SPARQL variable across bindings, in order
+// of first appearance. Cross-product rows (several authorities × moneyers)
+// just repeat values; dedupe restores one clean array per property.
+// Blank nodes are skipped: the triplestore exposes them as meaningless ids
+// ("b0") while the numismatics.org JSON-LD embeds them without @id/@value,
+// so both paths yield an empty label downstream — the bnode values must NOT
+// leak into synthesized URIs.
+// Returns [{ value, lang }] so language-tagged literals can be picked below.
+function collectBindingValues(bindings, name) {
+    const seen = new Set();
+    const out = [];
+    for (const b of bindings) {
+        const v = b[name];
+        if (!v || v.value == null || v.type === 'bnode') continue;
+        if (seen.has(v.value)) continue;
+        seen.add(v.value);
+        out.push({ value: v.value, lang: v['xml:lang'] || '' });
+    }
+    return out;
+}
+
+// Language-tagged literals (prefLabel, descriptions) may appear in several
+// languages in the triplestore — prefer the English one, else the first.
+function pickPreferredLang(items) {
+    if (!items.length) return null;
+    return items.find((i) => i.lang === 'en') || items[0];
+}
+
+async function fetchGraphViaSparql(id, dataset) {
+    // The triplestore indexes records under plain-http URIs; ids contain no
+    // spaces or %-escapes, so the IRI can be inlined verbatim.
+    const uri = `http://numismatics.org/${dataset.idPath}/${id}`;
+    const query = `PREFIX nmo: <http://nomisma.org/ontology#>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+SELECT ?title ?denom ?mat ?auth ?mint ?issuer ?manuf ?start ?end
+       ?obvLegend ?obvDesc ?obvPortrait ?revLegend ?revDesc WHERE {
+  <${uri}> skos:prefLabel ?title . FILTER(lang(?title) = "en")
+  OPTIONAL { <${uri}> nmo:hasDenomination ?denom }
+  OPTIONAL { <${uri}> nmo:hasMaterial ?mat }
+  OPTIONAL { <${uri}> nmo:hasAuthority ?auth }
+  OPTIONAL { <${uri}> nmo:hasMint ?mint }
+  OPTIONAL { <${uri}> nmo:hasIssuer ?issuer }
+  OPTIONAL { <${uri}> nmo:hasManufacture ?manuf }
+  OPTIONAL { <${uri}> nmo:hasStartDate ?start }
+  OPTIONAL { <${uri}> nmo:hasEndDate ?end }
+  OPTIONAL { <${uri}> nmo:hasObverse ?obv .
+    OPTIONAL { ?obv nmo:hasLegend ?obvLegend }
+    OPTIONAL { ?obv dcterms:description ?obvDesc }
+    OPTIONAL { ?obv nmo:hasPortrait ?obvPortrait } }
+  OPTIONAL { <${uri}> nmo:hasReverse ?rev .
+    OPTIONAL { ?rev nmo:hasLegend ?revLegend }
+    OPTIONAL { ?rev dcterms:description ?revDesc } }
+}`;
+    const { data } = await axios.get(SPARQL_ENDPOINT, {
+        params: { query, output: 'json' },
+        timeout: 15000,
+    });
+    const bindings = (data && data.results && data.results.bindings) || [];
+    if (!bindings.length) return null;
+
+    const graph = [];
+
+    // Type node — URIs stay bare {@id} objects exactly like the numismatics.org
+    // JSON-LD (labels are derived downstream via uriToLabel, so no joins with
+    // the concepts' prefLabels are needed).
+    const title = pickPreferredLang(collectBindingValues(bindings, 'title'));
+    const typeNode = { '@id': uri };
+    if (title) typeNode['skos:prefLabel'] = [{ '@value': title.value, '@language': 'en' }];
+    for (const [prop, name] of [
+        ['nmo:hasDenomination', 'denom'],
+        ['nmo:hasMaterial', 'mat'],
+        ['nmo:hasAuthority', 'auth'],
+        ['nmo:hasMint', 'mint'],
+        ['nmo:hasIssuer', 'issuer'],
+        ['nmo:hasManufacture', 'manuf'],
+    ]) {
+        const uris = collectBindingValues(bindings, name);
+        if (uris.length) typeNode[prop] = uris.map((u) => ({ '@id': u.value }));
+    }
+    for (const [prop, name] of [['nmo:hasStartDate', 'start'], ['nmo:hasEndDate', 'end']]) {
+        const v = collectBindingValues(bindings, name);
+        if (v.length) typeNode[prop] = [{ '@value': v[0].value }];
+    }
+    graph.push(typeNode);
+
+    // Obverse/reverse nodes — present only when the record has one.
+    const obvParts = {
+        'nmo:hasLegend': collectBindingValues(bindings, 'obvLegend').map((i) => ({ '@value': i.value })),
+        'dcterms:description': (() => {
+            const d = pickPreferredLang(collectBindingValues(bindings, 'obvDesc'));
+            return d ? [{ '@value': d.value, '@language': 'en' }] : [];
+        })(),
+        'nmo:hasPortrait': collectBindingValues(bindings, 'obvPortrait').map((u) => ({ '@id': u.value })),
+    };
+    if (Object.values(obvParts).some((arr) => arr.length)) {
+        graph.push({ '@id': `${uri}#obverse`, ...obvParts });
+    }
+    const revParts = {
+        'nmo:hasLegend': collectBindingValues(bindings, 'revLegend').map((i) => ({ '@value': i.value })),
+        'dcterms:description': (() => {
+            const d = pickPreferredLang(collectBindingValues(bindings, 'revDesc'));
+            return d ? [{ '@value': d.value, '@language': 'en' }] : [];
+        })(),
+    };
+    if (Object.values(revParts).some((arr) => arr.length)) {
+        graph.push({ '@id': `${uri}#reverse`, ...revParts });
+    }
+    return graph;
+}
+
 async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
     const id = String(ocreId).trim();
     const dataset = DATASETS[datasetName] || DATASETS.ocre;
@@ -298,13 +425,24 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
         }
     };
 
+    // Primary source: Nomisma's SPARQL triplestore (fast, dependable host).
+    // An empty result (type not mirrored) or endpoint error falls back to the
+    // numismatics.org JSON-LD record, which also keeps its friendly 404 path.
+    let graph = null;
     try {
-        console.log(`Fetching ${dataset.label} data for ID:`, id);
+        graph = await fetchGraphViaSparql(id, dataset);
+        if (graph) console.log(`${dataset.label} ${id} resolved via Nomisma SPARQL`);
+    } catch (err) {
+        console.log(`Nomisma SPARQL lookup failed (${err.message}) — falling back to numismatics.org`);
+    }
 
-        const url = `https://numismatics.org/${dataset.idPath}/${encodeURIComponent(id)}.jsonld`;
-        const res = await fetchNumismatics(url);
-
-        const graph = res.data['@graph'];
+    try {
+        if (!graph) {
+            console.log(`Fetching ${dataset.label} data for ID:`, id);
+            const url = `https://numismatics.org/${dataset.idPath}/${encodeURIComponent(id)}.jsonld`;
+            const res = await fetchNumismatics(url);
+            graph = res.data['@graph'];
+        }
         if (!graph || !Array.isArray(graph)) {
             return { error: 'Invalid OCRE response: no @graph array' };
         }
@@ -364,8 +502,9 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
         const issuerLabel = getLabel(typeNode['nmo:hasIssuer']);
         // RIC VI-style prefLabels carry a MINT in the emperor segment
         // ("RIC VI Siscia 146") — the mint belongs on the citation, so
-        // never strip a segment that names the record's mint.
-        const mintName = String(mintLabel || '').toLowerCase().replace(/[^a-z]/g, '');
+        // never strip a segment that names the record's mint. (normMintToken
+        // applies the Greek-transliteration fold on both sides.)
+        const mintName = normMintToken(mintLabel);
         const namesToStrip = [...((parsedLabel && parsedLabel.names) || [])]
             .filter((name) => !nameMatchesMint(name, mintName));
         let reference = prefLabel;
@@ -424,7 +563,7 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
                             .map((pl) => (parsePrefLabel(pl)?.names || []))
                             .flat()
                             .filter((n) => {
-                                const mn = String(mintLabel || '').toLowerCase().replace(/[^a-z]/g, '');
+                                const mn = normMintToken(mintLabel);
                                 return !mn || String(n).toLowerCase().replace(/[^a-z]/g, '') !== mn;
                             })
                             .map((n) => String(n).replace(/\([^)]*\)/g, '').trim())
@@ -502,3 +641,4 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
 
 module.exports.getOcreDetailsJSON = getOcreDetailsJSON;
 module.exports.composeObverseDescription = composeObverseDescription;
+module.exports.fetchGraphViaSparql = fetchGraphViaSparql;
