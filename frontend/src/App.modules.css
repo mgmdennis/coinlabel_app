@@ -421,13 +421,15 @@ body {
 .legends-block .legend-divider {
   flex: 0 0 auto;
   width: 30%;
-  height: 1px;
-  background: #999;
-  opacity: 0.45;
+  height: 0;
+  border: 0;
+  /* Drawn with a border, not a background: browsers strip background
+     graphics when printing unless "Background graphics" is enabled, which
+     made the line vanish on printed labels. Borders always print. */
+  border-top: 1px solid rgba(153, 153, 153, 0.45);
   align-self: center;
   margin: 0;
   padding: 0;
-  border: none;
 }
 
 .legends-block .legend-caption {
