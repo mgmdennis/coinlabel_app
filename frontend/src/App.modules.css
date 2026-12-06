@@ -426,7 +426,7 @@ body {
   /* Drawn with a border, not a background: browsers strip background
      graphics when printing unless "Background graphics" is enabled, which
      made the line vanish on printed labels. Borders always print. */
-  border-top: 1px solid rgba(153, 153, 153, 0.45);
+  border-top: 2px solid #555;
   align-self: center;
   margin: 0;
   padding: 0;
