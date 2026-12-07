@@ -1,5 +1,7 @@
 const axios = require('axios');
+const mongoose = require('mongoose');
 const { findConcordance, parsePrefLabel } = require('./wildwindsConcordance');
+const TypeSeriesCache = require('../models/typeSeriesCache');
 
 /**
  * Parse a Nomisma URI to a human-readable label.
@@ -366,7 +368,14 @@ SELECT ?title ?denom ?mat ?auth ?mint ?issuer ?manuf ?start ?end
     }
     const bindings = (data && data.results && data.results.bindings) || [];
     if (!bindings.length) return null;
+    return buildGraphFromBindings(uri, bindings);
+}
 
+// Synthesize the JSON-LD @graph for ONE type from SPARQL bindings — used by
+// the live single-record lookup above AND by scripts/exportNomismaCache.js,
+// which batches pages and groups rows by id before calling this per record.
+// One synthesis for both paths = zero parser drift between cache and live.
+function buildGraphFromBindings(uri, bindings) {
     const graph = [];
 
     // Type node — URIs stay bare {@id} objects exactly like the numismatics.org
@@ -441,15 +450,45 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
         }
     };
 
-    // Primary source: Nomisma's SPARQL triplestore (fast, dependable host).
-    // An empty result (type not mirrored) or endpoint error falls back to the
-    // numismatics.org JSON-LD record, which also keeps its friendly 404 path.
+    // Cache-first: the local typeSeriesCache mirrors the triplestore (see
+    // scripts/exportNomismaCache.js), so a populated index answers in ~1ms
+    // with zero dependence on the flaky upstream hosts. Reads are skipped
+    // when Mongo isn't connected (readyState !== 1) so lookups degrade to
+    // the live sources instead of stalling on buffering timeouts.
     let graph = null;
-    try {
-        graph = await fetchGraphViaSparql(id, dataset);
-        if (graph) console.log(`${dataset.label} ${id} resolved via Nomisma SPARQL`);
-    } catch (err) {
-        console.log(`Nomisma SPARQL lookup failed (${err.message}) — falling back to numismatics.org`);
+    if (mongoose.connection.readyState === 1) {
+        try {
+            const cached = await TypeSeriesCache.findOne({ dataset: datasetName, id }).lean();
+            if (cached && cached.graph) {
+                graph = cached.graph;
+                console.log(`${dataset.label} ${id} resolved from typeSeriesCache`);
+            }
+        } catch (err) {
+            console.log(`typeSeriesCache read failed (${err.message}) — live lookup`);
+        }
+    }
+
+    // Primary live source: Nomisma's SPARQL triplestore (fast, dependable
+    // host). An empty result (type not mirrored) or endpoint error falls back
+    // to the numismatics.org JSON-LD record, which also keeps its friendly
+    // 404 path.
+    if (!graph) {
+        try {
+            graph = await fetchGraphViaSparql(id, dataset);
+            if (graph) console.log(`${dataset.label} ${id} resolved via Nomisma SPARQL`);
+        } catch (err) {
+            console.log(`Nomisma SPARQL lookup failed (${err.message}) — falling back to numismatics.org`);
+        }
+    }
+    // Self-healing: anything resolved live gets written back so the next
+    // lookup answers from the cache. Fire-and-forget — a cache write must
+    // never fail or slow the response.
+    if (graph && mongoose.connection.readyState === 1) {
+        TypeSeriesCache.updateOne(
+            { dataset: datasetName, id },
+            { $set: { graph, updatedAt: new Date() } },
+            { upsert: true }
+        ).catch((err) => console.log(`typeSeriesCache write failed (${err.message})`));
     }
 
     try {
@@ -658,3 +697,6 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
 module.exports.getOcreDetailsJSON = getOcreDetailsJSON;
 module.exports.composeObverseDescription = composeObverseDescription;
 module.exports.fetchGraphViaSparql = fetchGraphViaSparql;
+module.exports.buildGraphFromBindings = buildGraphFromBindings;
+module.exports.DATASETS = DATASETS;
+module.exports.SPARQL_ENDPOINT = SPARQL_ENDPOINT;

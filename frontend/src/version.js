@@ -1,2 +1,2 @@
-const version = "4.24.4";
+const version = "4.25.0";
 export default version;
