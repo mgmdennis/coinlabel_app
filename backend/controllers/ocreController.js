@@ -344,10 +344,26 @@ SELECT ?title ?denom ?mat ?auth ?mint ?issuer ?manuf ?start ?end
     OPTIONAL { ?rev nmo:hasLegend ?revLegend }
     OPTIONAL { ?rev dcterms:description ?revDesc } }
 }`;
-    const { data } = await axios.get(SPARQL_ENDPOINT, {
+    // nomisma.org/query rides through flaky capacity windows like its
+    // sibling numismatics.org (503s, hung connections) — ride out a bump
+    // with one spaced retry instead of failing the whole lookup. HTML
+    // responses (Orbeon error page on a malformed/blocked request) and
+    // legit empty results (unknown id) are NOT retried.
+    const sparqlGet = () => axios.get(SPARQL_ENDPOINT, {
         params: { query, output: 'json' },
         timeout: 15000,
     });
+    let data;
+    try {
+        ({ data } = await sparqlGet());
+    } catch (err) {
+        const status = err?.response?.status;
+        const isNetish = !status || status >= 500;
+        if (!isNetish) throw err;
+        console.log(`nomisma SPARQL hiccup (status ${status || 'network'}) — retrying once...`);
+        await new Promise((r) => setTimeout(r, 2000));
+        ({ data } = await sparqlGet());
+    }
     const bindings = (data && data.results && data.results.bindings) || [];
     if (!bindings.length) return null;
 
