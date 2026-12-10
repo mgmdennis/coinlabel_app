@@ -345,8 +345,13 @@ const visibleCoins = q && viewCoins
                     // Belt-and-suspenders with onPaste: if a URL reaches the
                     // field by any other path (autofill, drag-drop), strip it
                     // to the bare id immediately — the URL is never visible.
+                    // Only for BARE URL values (no whitespace anywhere):
+                    // extractLookupValue trims, and running it on every
+                    // keystroke made typed spaces impossible — including the
+                    // space right after a pasted URL before a row heading.
                     const v = e.target.value;
-                    const cleaned = extractLookupValue(v);
+                    const looksUrl = /^(https?:\/\/|www\.)/i.test(v) && !/\s/.test(v);
+                    const cleaned = looksUrl ? extractLookupValue(v) : v;
                     setLookupValue(cleaned !== v ? cleaned : v);
                     if (lookupError) setLookupError(null);
                 }}
