@@ -83,6 +83,28 @@ async function fetchPage(dataset, afterUri) {
     throw new Error('unreachable');
 }
 
+// An empty page is NOT automatically "done": under load the endpoint returns
+// 200 + zero bindings while throttling (same family as the OCRE browse UI's
+// rate-limited empty searches). A COUNT with the same filters separates a
+// real end-of-range from a throttled response.
+function countQuery(dataset, afterUri) {
+    return `PREFIX nmo: <http://nomisma.org/ontology#>
+SELECT (COUNT(DISTINCT ?id) AS ?n) WHERE {
+  ?id a nmo:TypeSeriesItem .
+  FILTER(STRSTARTS(STR(?id), "http://numismatics.org/${dataset.idPath}/"))
+  ${afterUri ? `FILTER(STR(?id) >= "${afterUri}")` : ''}
+}`;
+}
+
+async function remainingCount(dataset, afterUri) {
+    const { data } = await axios.get(SPARQL_ENDPOINT, {
+        params: { query: countQuery(dataset, afterUri), output: 'json' },
+        timeout: 60000,
+    });
+    const v = data?.results?.bindings?.[0]?.n?.value;
+    return v ? parseInt(v, 10) : 0;
+}
+
 async function main() {
     const uri = process.env.MONGODB_URI;
     if (!uri) {
@@ -120,7 +142,13 @@ async function main() {
                 console.log(`[${key}] ABANDONED after ${pages} page(s) — rerun the script later to resume (keyset remembers). Last error: ${err.message}`);
                 break;
             }
-            if (!bindings.length) { console.log(`[${key}] done — no more records.`); break; }
+            if (!bindings.length) {
+                const remaining = await remainingCount(dataset, afterId);
+                if (!remaining) { console.log(`[${key}] done — no more records (verified: 0 remaining).`); break; }
+                console.log(`[${key}] empty page but COUNT says ${remaining} remain — endpoint throttling; backing off 60s and retrying the same page ...`);
+                await new Promise((r) => setTimeout(r, 60000));
+                continue;
+            }
 
             // Group cross-product rows (one per optional value) by record URI.
             const byUri = new Map();
