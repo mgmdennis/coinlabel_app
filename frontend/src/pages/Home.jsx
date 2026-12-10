@@ -278,6 +278,11 @@ const visibleCoins = q && viewCoins
     const kind = detectLookupKind(val);
     if (kind === 'numista') {
       navigate('/create/' + val);
+    } else if (kind === 'wildwinds' || kind === 'citation') {
+      // Free-text lookups: the create page resolves against the local cache
+      // (ruler+citation or WildWinds link + row heading) and shows a picker
+      // when the result is ambiguous.
+      navigate('/create', { state: { lookupQuery: val, manualMode: true } });
     } else if (kind) {
       navigate('/create', { state: { ocreId: val, manualMode: true } });
     } else {
@@ -286,7 +291,7 @@ const visibleCoins = q && viewCoins
       if (digits) {
         navigate('/create/' + digits);
       } else {
-        setLookupError('Enter a Numista number, a RIC id (e.g. ric.4.ss.118), an RRC id (e.g. rrc-44.5), a SC/Price/CPE id (e.g. sc.1.2257.2), or paste a catalogue link.');
+        setLookupError('Enter a Numista number, a RIC id (e.g. ric.4.ss.118), an RRC id (e.g. rrc-44.5), a SC/Price/CPE id (e.g. sc.1.2257.2), a citation like "Tacitus RIC V (1) 167", or paste a catalogue link (WildWinds links: add the row heading after the URL).');
       }
     }
   };
