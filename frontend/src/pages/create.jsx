@@ -1,7 +1,7 @@
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
-import { Button, Container, Grid, Group, Modal, Text, TextInput } from '@mantine/core';
+import { Button, Container, Grid, Group, Modal, Paper, Text, TextInput, UnstyledButton } from '@mantine/core';
 import { ProvenanceCard } from '../components/ProvenanceCard';
 import { notifications } from '@mantine/notifications';
 import { notifySaveFailure as notifySaveFailureShared, clearSaveFailureToast as clearSaveFailureToastShared } from '../utils/saveFailureToast';
@@ -102,6 +102,10 @@ const Create = () => {
     const [collectionRevImage, setCollectionRevImage] = useState("");
     const [ocreId, setOcreId] = useState("");
     const [ocreError, setOcreError] = useState("");
+    // Free-text lookup resolution (citations / WildWinds rows): candidates
+    // render as a picker when the resolver can't pick one type alone.
+    const [ocreCandidates, setOcreCandidates] = useState(null);
+    const [resolvingLookup, setResolvingLookup] = useState(false);
     const [dateAdded, setDateAdded] = useState("");
     const [marksPicture, setMarksPicture] = useState(null);
     const [marks, setMarks] = useState([]);
@@ -581,14 +585,40 @@ const handleDiameterChange = (e) => {
             });
     };
 
-    // Auto-load OCRE data if navigated with state.ocreId
+    // Resolve a free-text lookup (citation / WildWinds link + row) against
+    // the backend cache, then load the resolved type like a normal OCRE hit.
+    const resolveLookupQuery = async (text) => {
+        setResolvingLookup(true);
+        setOcreCandidates(null);
+        try {
+            const res = await axios.get(`${BASE_URL}/ocre/resolve`, { params: { q: text } });
+            const r = res.data;
+            if (r.status === 'ok') {
+                setOcreId(r.ocreId);
+                handleOcreLookup(r.ocreId);
+            } else if (r.status === 'ambiguous') {
+                setOcreCandidates(r.candidates);
+            } else {
+                setOcreError(r.message || 'No match found.');
+            }
+        } catch (e) {
+            setOcreError(e.response?.data?.message || 'Failed to resolve the lookup.');
+        }
+        setResolvingLookup(false);
+    };
+
+    // Auto-load OCRE data if navigated with state.ocreId; free-text lookups
+    // (citation / WildWinds link + row) go through the resolver first.
     useEffect(() => {
         const ocreIdParam = location?.state?.ocreId;
-        if (ocreIdParam && !isManualMode) {
+        const lookupQuery = location?.state?.lookupQuery;
+        if ((ocreIdParam || lookupQuery) && !isManualMode) {
             setIsManualMode(true);
         }
         if (ocreIdParam) {
             handleOcreLookup(ocreIdParam);
+        } else if (lookupQuery) {
+            resolveLookupQuery(lookupQuery);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [location]);
@@ -962,6 +992,37 @@ const handleDiameterChange = (e) => {
                 isManualMode={isManualMode}
                 onChange={(e) => setIsManualMode(e.target.checked)}
             />
+
+            {resolvingLookup && (
+                <Text size="sm" c="dimmed" mb="lg">Resolving lookup…</Text>
+            )}
+            {ocreCandidates && (
+                <Paper withBorder p="sm" mb="lg" maw={560}>
+                    <Text size="sm" fw={600} mb="xs">
+                        Ambiguous match — pick the type:
+                    </Text>
+                    {ocreCandidates.map((c) => (
+                        <UnstyledButton
+                            key={c.ocreId}
+                            onClick={() => { setOcreCandidates(null); setOcreId(c.ocreId); handleOcreLookup(c.ocreId); }}
+                            mb={4}
+                            p={6}
+                            sx={(theme) => ({
+                                display: 'block', width: '100%', textAlign: 'left',
+                                borderRadius: theme.radius.sm,
+                                '&:hover': { backgroundColor: theme.colors.gray[1] },
+                            })}
+                        >
+                            <Text size="xs" fw={600}>{c.ocreId} — {c.title}</Text>
+                            <Text size="xs" c="dimmed">
+                                {c.mint || '?'} · {c.year || '?'} · {c.denom || '?'}
+                                {c.obvLegend ? ` · obv ${c.obvLegend}` : ''}
+                                {c.revLegend ? ` · rev ${c.revLegend}` : ''}
+                            </Text>
+                        </UnstyledButton>
+                    ))}
+                </Paper>
+            )}
 
             <Group gap={0} align="flex-end" mb="lg" maw={300} wrap="nowrap">
                 <TextInput
