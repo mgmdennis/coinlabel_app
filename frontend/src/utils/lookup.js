@@ -39,6 +39,7 @@ export const extractLookupValue = (raw) => {
  */
 export const detectLookupKind = (raw) => {
   const val = String(raw || '').trim();
+  if (/wildwinds\.com\//i.test(val)) return 'wildwinds';
   if (/^ric\./i.test(val)) return 'ocre';
   if (/^rrc-/i.test(val)) return 'crro';
   if (/^sc\./i.test(val)) return 'sco';
@@ -46,5 +47,8 @@ export const detectLookupKind = (raw) => {
   if (/^cpe\./i.test(val)) return 'pco';
   if (/^newell\./i.test(val)) return 'agco';
   if (/^\d+$/.test(val)) return 'numista';
+  // Free-text citations ("Tacitus RIC V (1) 167", "Rome RIC VII 30") — needs
+  // a RIC mention plus a number so plain ruler names don't trip it.
+  if (/\bRIC\b/i.test(val) && /\d{1,4}/.test(val)) return 'citation';
   return null;
 };
