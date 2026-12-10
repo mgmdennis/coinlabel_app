@@ -20,6 +20,7 @@ const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const { MongoClient } = require('mongodb');
 const axios = require('axios');
+const { composeDenomination, uriToMaterialAbbr } = require('../controllers/ocreController');
 
 const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
 // OCRE slugs uriToLabel can't expand — title text fills most, but portrait
@@ -86,7 +87,12 @@ function graphFields(doc) {
         title: val(type['skos:prefLabel']),
         mint: uriLabel(uri(type['nmo:hasMint'])),
         year,
-        denom: uriLabel(uri(type['nmo:hasDenomination'])),
+        denom: composeDenomination(
+            uri(type['nmo:hasDenomination']),
+            uriLabel(uri(type['nmo:hasDenomination'])),
+            uriToMaterialAbbr(uri(type['nmo:hasMaterial'])),
+            val(type['nmo:hasStartDate'])
+        ),
         obvLegend: val(obv['nmo:hasLegend']),
         revLegend: val(rev['nmo:hasLegend']),
         obvDesc: val(obv['dcterms:description']),

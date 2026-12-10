@@ -31,11 +31,14 @@ function formatYear(yearStr) {
 
 /**
  * Format a date range from OCRE start/end dates.
- * Condenses AD/BC ranges:
+ * Condenses AD/BC ranges (shared leading digits of the end are dropped):
  *   AD 305–AD 306 → AD 305–6
+ *   AD 245–AD 246 → AD 245–6
+ *   AD 245–AD 248 → AD 245–8
+ *   AD 209–AD 211 → AD 209–11
+ *   AD 98–AD 117 → AD 98–117 (cross-century, untrimmed)
  *   35 BC–2 BC → 35–2 BC
- *   AD 98–AD 117 → AD 98–117
- *   25 BC–23 BC → 25–23 BC
+ *   25 BC–23 BC → 25–3 BC
  */
 function formatDateRange(startDate, endDate) {
     if (!startDate || !endDate) {
@@ -50,10 +53,13 @@ function formatDateRange(startDate, endDate) {
 
     if (bothAD) {
         if (startY === endY) return `AD ${startY}`;
-        // Same century — drop century digits from end: AD 305–6
+        // Same century — trim shared leading digits of the end: AD 305–6, AD 245–8, AD 209–11
         if (Math.floor(startY / 100) === Math.floor(endY / 100)) {
-            const endShort = endY % 100;
-            return `AD ${startY}–${endShort}`;
+            const ss = String(startY);
+            const es = String(endY);
+            let i = 0;
+            while (i < ss.length && ss[i] === es[i]) i++;
+            return `AD ${ss}–${es.slice(i)}`;
         }
         return `AD ${startY}–${endY}`;
     }
@@ -61,7 +67,11 @@ function formatDateRange(startDate, endDate) {
         const s = Math.abs(startY);
         const e = Math.abs(endY);
         if (s === e) return `${s} BC`;
-        return `${s}–${e} BC`;
+        const ss = String(s);
+        const es = String(e);
+        let i = 0;
+        while (i < ss.length && ss[i] === es[i]) i++;
+        return `${ss}–${es.slice(i)} BC`;
     }
     // Mixed BC/AD (rare for Roman coins)
     return `${formatYear(startDate)}–${formatYear(endDate)}`;
@@ -77,6 +87,40 @@ function uriToMaterialAbbr(uri) {
     if (!uri || typeof uri !== 'string') return '';
     const slug = uri.split('/').pop();
     return MATERIAL_ABBR[slug] || '';
+}
+
+// Æ-size denominations (nomisma ae1/ae2/ae3/ae4 family): the bare prefLabel is
+// just "AE2", so compose a real coin label — "Æ2 Follis" — instead of the
+// redundant "Æ Ae2". The NAME is era-dependent: the same module is a dupondius
+// before Diocletian's reform (294) and a follis after; an Æ3 is an as before
+// Constantine's bronze reform and a centenionalis after; a 3rd-c Æ1 is
+// sestertius-size, a 4th-c Æ1 is a majorina. Mark's "AE2 Follis" convention.
+const AE_SIZE_COMPOSE = {
+    ae1: ['Æ1', (startY) => (startY < 300 ? 'Sestertius' : 'Majorina')],
+    ae2: ['Æ2', (startY) => (startY >= 290 ? 'Follis' : 'Dupondius')],
+    ae3: ['Æ3', (startY) => (startY >= 300 ? 'Centenionalis' : 'As')],
+    ae4: ['Æ4', null],
+    'ae3_4': ['Æ3-4', null],
+    'large_ae2': ['Æ2', () => 'Large'],
+    'reduced_ae2': ['Æ2', () => 'Reduced'],
+    'small_ae2': ['Æ2', () => 'Small'],
+    'ae_unit': ['Æ', () => 'Unit'],
+    'ae_large': ['Æ', () => 'Large'],
+    'ae_medium': ['Æ', () => 'Medium'],
+    'ae_half_unit': ['Æ', () => 'Half-Unit'],
+    'ae_small': ['Æ', () => 'Small'],
+};
+
+function composeDenomination(denomUri, denomLabel, materialAbbr, startValue) {
+    const denomSlug = String(denomUri || '').split('/').pop();
+    if (/^uncertain/.test(denomSlug)) return materialAbbr;
+    const comp = AE_SIZE_COMPOSE[denomSlug];
+    if (comp && materialAbbr === 'Æ') {
+        const startY = startValue ? parseInt(startValue, 10) : 9999;
+        const name = comp[1] ? comp[1](isNaN(startY) ? 9999 : startY) : '';
+        return [comp[0], name].filter(Boolean).join(' ');
+    }
+    return materialAbbr && denomLabel ? `${materialAbbr} ${denomLabel}` : denomLabel;
 }
 function formatReference(ocreId) {
     if (!ocreId) return '';
@@ -532,13 +576,12 @@ async function getOcreDetailsJSON(ocreId, datasetName = 'ocre') {
 
         const denomUri = getUri(typeNode['nmo:hasDenomination']);
         const denomLabel = getLabel(typeNode['nmo:hasDenomination']);
-            const materialAbbr = uriToMaterialAbbr(getUri(typeNode['nmo:hasMaterial']));
-            // Non-committal denomination slugs (nomisma "uncertain_value" & co.)
-            // contribute nothing after the material symbol — "Æ Uncertain Value"
-            // reads worse than the plain Æ. Bare symbol (or nothing) it is.
-            const denomination = /^uncertain/.test(String(denomUri).split('/').pop())
-                ? materialAbbr
-                : (materialAbbr && denomLabel ? `${materialAbbr} ${denomLabel}` : denomLabel);
+        const materialAbbr = uriToMaterialAbbr(getUri(typeNode['nmo:hasMaterial']));
+        const startValue = getFirst(typeNode['nmo:hasStartDate'])?.['@value'];
+        // Non-committal denomination slugs (nomisma "uncertain_value" & co.)
+        // contribute nothing after the material symbol — "Æ Uncertain Value"
+        // reads worse than the plain Æ. Bare symbol (or nothing) it is.
+        const denomination = composeDenomination(denomUri, denomLabel, materialAbbr, startValue);
 
         // The emperor belongs in the notes, not the citation — strip it from
         // the reference (e.g. "RIC V Saloninus 36" -> "RIC V 36", "RIC IV
@@ -699,4 +742,7 @@ module.exports.composeObverseDescription = composeObverseDescription;
 module.exports.fetchGraphViaSparql = fetchGraphViaSparql;
 module.exports.buildGraphFromBindings = buildGraphFromBindings;
 module.exports.DATASETS = DATASETS;
+module.exports.composeDenomination = composeDenomination;
+module.exports.uriToMaterialAbbr = uriToMaterialAbbr;
+module.exports.formatDateRange = formatDateRange;
 module.exports.SPARQL_ENDPOINT = SPARQL_ENDPOINT;

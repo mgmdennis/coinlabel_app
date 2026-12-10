@@ -14,6 +14,7 @@
 
 const TypeSeriesCache = require('../models/typeSeriesCache');
 const axios = require('axios');
+const { composeDenomination, uriToMaterialAbbr } = require('./ocreController');
 
 const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
 const ROMAN_BY_NUM = Object.fromEntries(Object.entries(ROMAN).map(([k, v]) => [v, k]));
@@ -78,7 +79,12 @@ function graphFields(doc) {
         title: val(type['skos:prefLabel']),
         mint: uriLabel(uri(type['nmo:hasMint'])),
         year,
-        denom: uriLabel(uri(type['nmo:hasDenomination'])),
+        denom: composeDenomination(
+            uri(type['nmo:hasDenomination']),
+            uriLabel(uri(type['nmo:hasDenomination'])),
+            uriToMaterialAbbr(uri(type['nmo:hasMaterial'])),
+            val(type['nmo:hasStartDate'])
+        ),
         obvLegend: val(obv['nmo:hasLegend']),
         revLegend: val(rev['nmo:hasLegend']),
         obvDesc: val(obv['dcterms:description']),
